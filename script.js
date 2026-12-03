@@ -211,7 +211,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     // 중형견 + 납작한 주둥이: 이미 주둥이 얘기를 했으니 질문을 다시 반복하지 않음
     MEDIUM_FLAT_QUESTION: yesNo(
-      "그럼 이 친구 어떠세요?",
+      "코 고는 소리가 자장가 같은 이 친구는 어떠세요?",
       "FRENCH_BULLDOG_RESULT",
     ),
     WELSH_CORGI_QUESTION: yesNo(
@@ -261,7 +261,7 @@ document.addEventListener("DOMContentLoaded", () => {
       "GERMAN_SHEPHERD_RESULT",
     ),
     GOLDEN_RETRIEVER_QUESTION: yesNo(
-      "챱츄. 이거 유행이에요.",
+      "찹츄. 이거 유행이에요.",
       "GOLDEN_RETRIEVER_RESULT",
     ),
 
@@ -654,12 +654,7 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   // 3번째 씬 이미지도 미리 불러오기
-  [
-    "2_background.png",
-    "3_receipt_logo.png",
-    "1_h_stand.png",
-    "ui/receipt_frame.png",
-  ].forEach((f) => {
+  ["2_background.png", "3_receipt_logo.png", "1_h_stand.png"].forEach((f) => {
     const img = new Image();
     img.src = `images/${f}`;
   });
@@ -685,9 +680,9 @@ document.addEventListener("DOMContentLoaded", () => {
   const SCALES_2LINE = [1, 0.96, 0.92, 0.88, 0.84, 0.8]; // 2줄에 안 들어가면 이 비율로 줄여봄
   const SCALES_3LINE = [0.9, 0.85, 0.8]; // 그래도 안 되면 3줄 (말풍선 높이 때문에 글자를 줄임)
 
-  function measureText(str, px, cs) {
+  function measureText(str, px, cs, lsEm = -0.03) {
     measureCtx.font = `${cs.fontWeight} ${px}px ${cs.fontFamily}`;
-    const ls = -0.03 * px; // CSS 의 letter-spacing: -0.03em 과 같게
+    const ls = lsEm * px; // CSS 의 letter-spacing 과 같게 (대사는 -0.03em)
     if ("letterSpacing" in measureCtx) {
       measureCtx.letterSpacing = `${ls}px`;
       return measureCtx.measureText(str).width;
@@ -696,28 +691,31 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   // 한 문단을 maxLines 줄 안에서 가장 자연스럽게 나눔 (안 되면 null)
-  function breakParagraph(par, px, avail, maxLines, cs, strict) {
-    const w = (s) => measureText(s, px, cs);
+  // opts: ender(끊기 좋은 줄 끝), soft(약하게 좋은 줄 끝), start(다음 줄이 이걸로 시작하면 좋음), lsEm(글자 간격)
+  function breakParagraph(par, px, avail, maxLines, cs, strict, opts = {}) {
+    const ender = opts.ender || /[.?!…]$/;
+    const soft = opts.soft || /,$/;
+    const start = opts.start || null;
+    const w = (s) =>
+      measureText(s, px, cs, opts.lsEm === undefined ? -0.03 : opts.lsEm);
     if (w(par) <= avail) return [par];
     const words = par.split(" ");
     const n = words.length;
     const join = (a, b) => words.slice(a, b).join(" ");
     // strict: 문장이 끝나는 자리(. ? ! …)가 있으면 반드시 거기서만 끊음 (없으면 일반 규칙)
-    const hasSentenceEnd = words.some((x, i) => i < n - 1 && /[.?!…]$/.test(x));
+    const hasSentenceEnd = words.some((x, i) => i < n - 1 && ender.test(x));
     const mustBreakAtSentence = strict && hasSentenceEnd;
     const score = (lines) => {
-      if (
-        mustBreakAtSentence &&
-        lines.slice(0, -1).some((l) => !/[.?!…]$/.test(l))
-      )
+      if (mustBreakAtSentence && lines.slice(0, -1).some((l) => !ender.test(l)))
         return Infinity;
       const widths = lines.map(w);
       if (widths.some((x) => x > avail)) return Infinity;
       let s = Math.max(...widths);
       // 문장 끝(. ? ! …)에서 끊으면 보너스, 쉼표는 약한 보너스
-      lines.slice(0, -1).forEach((l) => {
-        if (/[.?!…]$/.test(l)) s -= 0.2 * avail;
-        else if (/,$/.test(l)) s -= 0.08 * avail;
+      lines.slice(0, -1).forEach((l, i) => {
+        if (ender.test(l)) s -= 0.2 * avail;
+        else if (soft.test(l)) s -= 0.08 * avail;
+        if (start && start.test(lines[i + 1])) s -= 0.25 * avail; // 예: 괄호 앞에서 끊기
       });
       // 너무 짧은 줄(마지막 줄이 한두 글자 등)은 벌점
       widths.forEach((x) => {
@@ -749,7 +747,7 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   // 대사 전체를 정리해서 { text(줄바꿈 포함), scale } 로 돌려줌
-  function layoutDialogue(text) {
+  function layoutDialogue(text, forcedScale) {
     dialogueText.style.fontSize = "";
     const cs = getComputedStyle(dialogueText);
     const basePx = parseFloat(cs.fontSize);
@@ -791,20 +789,45 @@ document.addEventListener("DOMContentLoaded", () => {
       }
       return null;
     };
+    // forcedScale 이 있으면 모든 대사를 그 크기로 고정해서 줄만 나눔 (글자 크기 통일)
+    const sStrict = forcedScale ? [forcedScale] : SCALES_STRICT;
+    const s2 = forcedScale ? [forcedScale] : SCALES_2LINE;
+    const s3 = forcedScale
+      ? forcedScale <= 0.9
+        ? [forcedScale]
+        : []
+      : SCALES_3LINE;
     return (
-      tryScales(SCALES_STRICT, MAX_LINES_AT_FULL, true) || // 1) 문장 끝에서 끊기 (글자를 아주 조금만 줄여서라도)
-      tryScales(SCALES_2LINE, MAX_LINES_AT_FULL, false) || // 2) 안 되면 단어 단위로 균형 있게
-      tryScales(SCALES_3LINE, 3, false) || { text, scale: 0.8 } // 3) 그래도 안 되면 3줄
+      tryScales(sStrict, MAX_LINES_AT_FULL, true) || // 1) 문장 끝에서 끊기 (글자를 아주 조금만 줄여서라도)
+      tryScales(s2, MAX_LINES_AT_FULL, false) || // 2) 안 되면 단어 단위로 균형 있게
+      tryScales(s3, 3, false) || { text, scale: forcedScale || 0.8 } // 3) 그래도 안 되면 3줄
     );
   }
   window.__layoutDialogue = layoutDialogue; // (확인용)
+
+  // 모든 대사를 미리 계산해서 '가장 작게 줄여야 하는 대사'의 크기를 전체 대사의 크기로 통일
+  let uniformScale = null;
+  function getUniformScale() {
+    if (uniformScale !== null) return uniformScale;
+    let min = 1;
+    Object.values(NODES).forEach((n) => {
+      [n.text, n.response, ...(n.choices || []).map((c) => c.response)]
+        .filter(Boolean)
+        .forEach((s) => {
+          min = Math.min(min, layoutDialogue(s).scale);
+        });
+    });
+    uniformScale = min;
+    return min;
+  }
+  window.__uniformScale = getUniformScale; // (확인용)
 
   // 한 글자씩 타이핑. 아직 안 쳐진 글자는 투명하게 자리만 잡아서 위치가 흔들리지 않아요.
   async function say(text, emotion = "an") {
     setStaffEmotion(emotion);
     speechBubble.classList.add("show");
     await fontsReady; // 폰트가 로딩된 뒤에 글자 폭을 재요
-    const laid = layoutDialogue(text);
+    const laid = layoutDialogue(text, getUniformScale());
     text = laid.text;
     dialogueText.style.fontSize =
       laid.scale < 1 ? `${(2.1 * laid.scale).toFixed(3)}cqw` : "";
@@ -826,32 +849,32 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
-  // 선택지 버튼 보여주기. 클릭하면 선택한 항목을 돌려줌
-  function askChoices(choices) {
+  // 선택지 버튼 보여주기. 클릭하면 선택한 항목을 돌려줌 (container: 버튼을 넣을 영역, 기본은 씬 2 의 영역)
+  function askChoices(choices, container = choiceContainer) {
     return new Promise((resolve) => {
-      choiceContainer.innerHTML = "";
+      container.innerHTML = "";
       choices.forEach((c) => {
         const btn = document.createElement("button");
         btn.className = "choice-btn";
         btn.innerHTML = '<span class="btn-label"></span>';
         btn.querySelector(".btn-label").textContent = c.label;
         btn.addEventListener("click", async () => {
-          choiceContainer
+          container
             .querySelectorAll("button")
             .forEach((b) => (b.disabled = true));
           btn.classList.add("is-picked"); // 누른 버튼은 '클릭' 디자인으로
-          await hideChoices();
+          await hideChoices(container);
           resolve(c);
         });
-        choiceContainer.appendChild(btn);
+        container.appendChild(btn);
       });
-      choiceContainer.querySelectorAll(".choice-btn").forEach(decorateButton);
-      requestAnimationFrame(() => choiceContainer.classList.add("show"));
+      container.querySelectorAll(".choice-btn").forEach(decorateButton);
+      requestAnimationFrame(() => container.classList.add("show"));
     });
   }
 
-  async function hideChoices() {
-    choiceContainer.classList.remove("show");
+  async function hideChoices(container = choiceContainer) {
+    container.classList.remove("show");
     await sleep(300);
   }
 
@@ -952,7 +975,7 @@ document.addEventListener("DOMContentLoaded", () => {
         {
           name: "진행성 망막 위축증 (PRA)",
           rate: "15%",
-          symptom: "야맹증으로 시작하여 완치 없이 성견 시 완전 실명",
+          symptom: "야맹증으로 시작하여\n완치 없이 성견 시 완전 실명",
           cost: "1,500,000원",
           note: "보조제 및 지속적인 안과 정밀 검사",
         },
@@ -1083,12 +1106,12 @@ document.addEventListener("DOMContentLoaded", () => {
       .map(
         (it) => `
       <section class="r-sec">
-        <h3 class="r-sec-title">${esc(it.name)}</h3>
-        <div class="r-row"><span class="r-label r-label-fixed">발병 확률</span><span class="r-dots"></span><span class="r-val">${esc(it.rate)}</span></div>
-        <div class="r-row"><span class="r-label r-label-fixed">주요 증상</span><span class="r-dots"></span><span class="r-val">${esc(it.symptom)}</span></div>
+        <h3 class="r-sec-title" data-text="${esc(it.name)}">${esc(it.name)}</h3>
+        <div class="r-row"><span class="r-label r-label-fixed">발병 확률</span><span class="r-dots"></span><span class="r-val" data-text="${esc(it.rate)}">${esc(it.rate)}</span></div>
+        <div class="r-row"><span class="r-label r-label-fixed">주요 증상</span><span class="r-dots"></span><span class="r-val" data-text="${esc(it.symptom)}">${esc(it.symptom)}</span></div>
         ${it.desc ? `<p class="r-desc">${it.desc.map(esc).join("<br>")}</p>` : ""}
         <div class="r-row r-cost"><span class="r-label">예상 치료 비용</span><span class="r-dots"></span><span class="r-val">${esc(it.cost)}</span></div>
-        ${it.note ? `<p class="r-note">(${esc(it.note)})</p>` : ""}
+        ${it.note ? `<p class="r-note" data-text="(${esc(it.note)})">(${esc(it.note)})</p>` : ""}
       </section>`,
       )
       .join("");
@@ -1110,6 +1133,88 @@ document.addEventListener("DOMContentLoaded", () => {
         ${ARROW_SVG}
       </div>`;
     receiptContent.querySelectorAll(".choice-btn").forEach(decorateButton);
+  }
+
+  // 영수증의 긴 글(증상 / 질환명 / 치료 설명)을 자연스럽게 줄 나눔
+  // - 쉼표(,)나 괄호 앞에서 먼저 끊고, 두 줄이 비슷한 길이가 되게 해요
+  // - 그래도 안 들어가면 글자를 조금 줄이고, 마지막에만 3줄을 허용해요
+  const RECEIPT_VAL_OPTS = { ender: /,$/, soft: /,$/, lsEm: 0 };
+  const RECEIPT_TITLE_OPTS = { ender: /,$/, soft: /,$/, start: /^\(/, lsEm: 0 };
+  function layoutReceiptBlock(el, avail, opts, strict) {
+    const raw = el.dataset.text.replace(
+      /&amp;|&lt;|&gt;|&quot;/g,
+      (m) => ({ "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"' })[m],
+    );
+    el.style.fontSize = "";
+    const cs = getComputedStyle(el);
+    const base = parseFloat(cs.fontSize);
+    const pars = raw.split("\n");
+    const attempt = (scales, maxTotal, useStrict) => {
+      for (const scale of scales) {
+        const px = base * scale;
+        const out = [];
+        let ok = true;
+        for (let p = 0; p < pars.length && ok; p++) {
+          const room = maxTotal - out.length - (pars.length - 1 - p);
+          const lines = breakParagraph(
+            pars[p],
+            px,
+            avail,
+            Math.max(1, room),
+            cs,
+            useStrict,
+            opts,
+          );
+          if (!lines) ok = false;
+          else out.push(...lines);
+        }
+        if (ok && out.length <= maxTotal) return { lines: out, scale };
+      }
+      return null;
+    };
+    const r = attempt([1, 0.96, 0.92, 0.88], 2, strict) ||
+      attempt([1, 0.96, 0.92, 0.88, 0.84, 0.8], 2, false) ||
+      attempt([1, 0.92], 3, false) || { lines: pars, scale: 0.8 };
+    el.innerHTML = r.lines.map(esc).join("<br>");
+    if (r.scale < 1) el.style.fontSize = `${base * r.scale}px`;
+  }
+
+  function layoutReceiptText() {
+    const rsPx = receipt.getBoundingClientRect().width / 646 || 1; // 영수증 디자인 1px 이 화면에서 몇 px 인지
+    // 발병 확률 / 주요 증상 줄:
+    //  - 한 줄에 여유 있게 들어가면 시안처럼 [라벨 ····· 값] 으로 한 줄에 표시
+    //  - 길면 값을 라벨 아래 '영수증 전체 폭'으로 내려서 쉼표 단위로 두 줄 이내로 정리 (좁은 칸에 3줄로 꺾이는 것 방지)
+    const unesc = (s) =>
+      s.replace(
+        /&amp;|&lt;|&gt;|&quot;/g,
+        (m) => ({ "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"' })[m],
+      );
+    receiptContent.querySelectorAll(".r-row").forEach((row) => {
+      const val = row.querySelector(".r-val");
+      if (!val || !val.dataset.text) return;
+      const label = row.querySelector(".r-label");
+      const raw = unesc(val.dataset.text);
+      const joined = raw.replace(/\n/g, " ");
+      row.classList.remove("r-row-long");
+      val.style.fontSize = "";
+      val.style.whiteSpace = "nowrap";
+      val.textContent = joined;
+      const room = row.clientWidth - label.offsetWidth - 85 * rsPx; // 라벨 + 점선(최소) + 여백을 뺀 자리
+      if (val.getBoundingClientRect().width > room) {
+        row.classList.add("r-row-long");
+        val.style.whiteSpace = "";
+        layoutReceiptBlock(val, row.clientWidth * 0.98, RECEIPT_VAL_OPTS, true);
+      }
+      const dots = row.querySelector(".r-dots"); // 점선이 너무 짧아지면 숨김
+      if (dots)
+        dots.style.visibility = dots.offsetWidth < 34 * rsPx ? "hidden" : "";
+    });
+    receiptContent.querySelectorAll(".r-sec-title").forEach((el) => {
+      layoutReceiptBlock(el, el.clientWidth * 0.98, RECEIPT_TITLE_OPTS, false);
+    });
+    receiptContent.querySelectorAll(".r-note").forEach((el) => {
+      layoutReceiptBlock(el, el.clientWidth * 0.98, RECEIPT_VAL_OPTS, true);
+    });
   }
 
   // 한 줄에 안 들어가는 긴 제목은 글자를 조금 줄여서 맞춤
@@ -1164,6 +1269,7 @@ document.addEventListener("DOMContentLoaded", () => {
     placeDog(node.img);
     await fontsReady;
     fitOneLine(document.getElementById("rTitle"));
+    layoutReceiptText();
 
     fadeOverlay.classList.remove("blackout");
     await sleep(900);
@@ -1180,7 +1286,12 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("rCta").classList.add("is-gone");
     receipt.classList.remove("is-in");
     receipt.classList.add("is-up");
-    receiptScroll.scrollTo({ top: 176 * unit * 0.9875, behavior: "smooth" });
+    // 영수증이 화면 맨 위까지 올라가므로, 제목이 시안(Frame 2)과 같은 높이에 오도록 스크롤 위치를 계산
+    const titleTop = document.getElementById("rTitle").offsetTop;
+    receiptScroll.scrollTo({
+      top: Math.max(0, titleTop - 129.85 * unit),
+      behavior: "smooth",
+    });
     await sleep(700);
     receiptScroll.classList.add("is-unlocked");
 
@@ -1263,5 +1374,919 @@ document.addEventListener("DOMContentLoaded", () => {
     }, 7800);
   }
 
-  initFlow();
+  /* ============================================================
+     SCENE 4 : 산책 (이름 짓기 → 걷기 → 다른 견종 7마리를 순서대로 만남)
+     - 내 강아지는 화면에 고정, 배경(4_background)만 흘러가요. 걷기(1) / 정지(2) 이미지를 번갈아 보여줘요.
+     - 대화 데이터는 npc_data.js 에 있어요.
+     ============================================================ */
+  const scene4 = document.getElementById("scene4");
+  const sceneBox = document.querySelector(".scene-container");
+  const s4Bg = document.getElementById("s4Bg");
+  const s4NpcsBox = document.getElementById("s4Npcs");
+  const s4Bg2 = document.getElementById("s4Bg2");
+  const s4Player = document.getElementById("s4Player");
+  const s4Air = document.getElementById("s4Air");
+  const endScene = document.getElementById("endScene");
+  const endImg = document.getElementById("endImg");
+  const endText = document.getElementById("endText");
+  const endHome = document.getElementById("endHome");
+  endHome.addEventListener("click", () => location.reload()); // 처음으로
+  const s4Walk1 = document.getElementById("s4Walk1");
+  const s4Walk2 = document.getElementById("s4Walk2");
+  const s4Front = document.getElementById("s4Front");
+  const s4NameUi = document.getElementById("s4NameUi");
+  const s4Input = document.getElementById("s4Input");
+  const s4InputBox = document.getElementById("s4InputBox");
+  const s4StartBtn = document.getElementById("s4StartBtn");
+  const s4Bubble = document.getElementById("s4Bubble");
+  const s4Text = document.getElementById("s4Text");
+  const s4Choices = document.getElementById("s4Choices");
+  const roughMap = document.getElementById("roughMap");
+  const roughNoise = document.getElementById("roughNoise");
+
+  /* ---- 조절하는 값들 (디자인 1474 x 640 기준 px) ---- */
+  const PLAYER_SCALE = 0.925; // (자동 맞춤이 안 될 때만 쓰는) 걷기 이미지 기본 크기
+  const GROUND_Y = 430; // 발이 닿는 땅의 높이 (이 높이에 맞춰 크기를 자동으로 조절해요)
+  // 지나간 NPC 는 뒤로 갈수록 흐려지고 채도가 빠져 배경에 녹아들어요 (내 강아지 뒤로 겹쳐 지나갈 때 덜 어색하게)
+  const FADE_END_X = 0; // 이 위치(왼쪽)까지 가면 가장 흐려짐 (만난 위치 776 → 0 사이에서 서서히)
+  const FADE_MIN_SAT = 0.45; // 가장 흐릴 때 채도 (1 = 그대로)
+  const FADE_MIN_CONTRAST = 0.78; // 가장 흐릴 때 대비 (1 = 그대로) → 낮을수록 배경처럼 뿌옇게
+  const FADE_BRIGHT = 1.08; // 가장 흐릴 때 밝기 (1 = 그대로)
+  const FADE_BLUR = 1.2; // 가장 흐릴 때 번짐 (px, 0 = 없음)
+  // ---- 엔딩 ----
+  const AIR_AFTER = 800; // 마지막 NPC 를 만난 뒤 이만큼 걸으면 허공 문구가 오른쪽 끝에서 들어오기 시작 (클수록 더 걸어야 나와요)
+  const AIR_REVEAL_X = 1380; // 글자가 이 위치(화면 오른쪽 근처)에 들어오면 한 글자씩 스르륵 나타남
+  const AFTER_LAST_MIN = 3600; // 마지막 NPC 뒤로 최소 이만큼은 걸어야 문이 나옴 (허공 문구가 다 지나갈 거리)
+  const BG_PERIOD = 1662; // 4_background.png 한 장의 가로 길이 (이 길이마다 반복)
+  const DOOR_STOP_X = 810; // 멈췄을 때 문 가운데가 오는 화면 위치 (작을수록 강아지와 문이 가까움)
+  // 5_background.png (1672x941) 안에서 집 문의 위치와 크기 (원본 픽셀)
+  const CITY = { w: 1672, h: 941, doorX: 765, doorY: 589, doorH: 51.3 };
+  // 4_background_2.png 는 4_background 와 '세로 길이를 똑같이' 뽑은 이미지라서 확대/이동 없이 그대로 이어 붙여요.
+  // (혹시 어긋나 보이면 아래 두 값으로 미세 조절: ZOOM 1 = 그대로, SHIFT_Y = 위아래 이동(px, 양수 = 아래로))
+  const BG2_ZOOM = 1;
+  const BG2_SHIFT_Y = 0;
+  // 문을 자동으로 못 찾을 때 쓰는 대략적인 문 위치 (이미지 가로/세로 대비 비율)
+  const BG2_DOOR_FALLBACK = { x: 0.4944, y: 0.4994, h: 0.3948 };
+  const ZOOM_MS = 6500; // 5_background 가 확대된 상태에서 전체로 빠지는 시간
+  const STEP_STRETCH = 1.02; // 걷는 중 위아래로 눌리는 정도: 1 = 이미지 그대로(가장 많이 눌림), 1.04 = 거의 안 눌림
+  const MEET_X = 776; // 만났을 때 NPC 이미지의 왼쪽 위치
+  const FIRST_MEET = 1500; // 처음 NPC 를 만나기까지 걸어야 하는 거리
+  const GAP = 2400; // NPC 와 NPC 사이 거리
+  const SPEED = 280; // 걷는 속도 (1초에 몇 px)
+  const STEP_MS = 230; // 걷기(1)↔정지(2) 이미지가 바뀌는 간격 (ms)
+  // 견종마다 이미지 위치/크기를 따로 맞추고 싶을 때: { pri: { scale: 0.925, x: 0, y: 0 } }
+  const WALK_TUNE = {};
+
+  // 만나는 순서 (내가 고른 견종은 건너뜀). result = 씬 2 의 결과 id, walk = images/walk_○○_1/2.png, npc = npc_data.js 의 id
+  const WALK_ORDER = [
+    { result: "FRENCH_BULLDOG_RESULT", walk: "buldog", npc: "french_bulldog" },
+    { result: "DACHSHUND_RESULT", walk: "hotdog", npc: "dachshund" },
+    { result: "WELSH_CORGI_RESULT", walk: "wellsi", npc: "welsh_corgi" },
+    {
+      result: "GOLDEN_RETRIEVER_RESULT",
+      walk: "lite",
+      lie: true,
+      npc: "golden_retriever",
+    },
+    { result: "CAVALIER_RESULT", walk: "pri", npc: "cavalier_king_charles" },
+    { result: "POMERANIAN_RESULT", walk: "pome", npc: "pomeranian" },
+    {
+      result: "GERMAN_SHEPHERD_RESULT",
+      walk: "sepod",
+      lie: true,
+      npc: "german_shepherd",
+    },
+    {
+      result: "ITALIAN_GREYHOUND_RESULT",
+      walk: "gilda",
+      lie: true,
+      npc: "italian_greyhound",
+    },
+  ];
+
+  const s4 = {
+    mode: "idle", // idle → name → walk → encounter(대화) → walk ...
+    worldX: 0,
+    keyRight: false,
+    frame: 2,
+    stepT: 0,
+    wasMoving: false,
+    last: 0,
+    raf: 0,
+    npcs: [],
+    nextIdx: 0,
+    name: "",
+    breedName: "",
+    started: false,
+    shift: 0,
+    airChars: [],
+    airPending: 0,
+    airW: 0,
+    ending: false,
+    spliceX: 0,
+    stopWorld: 0,
+    bg2: null,
+    airX: 0,
+  };
+
+  const s4Unit = () => sceneBox.clientWidth / 1474; // 디자인 1px 이 화면에서 몇 px 인지
+
+  // 말풍선/제목 상자의 거친 가장자리 세기를 화면 크기에 맞춤
+  function updateRough() {
+    const u = s4Unit() || 1;
+    roughMap.setAttribute("scale", (8 * u).toFixed(2));
+    roughNoise.setAttribute("baseFrequency", (0.05 / u).toFixed(4));
+  }
+
+  function setFrame(n) {
+    if (s4.frame === n && s4Walk1.dataset.init) return;
+    s4.frame = n;
+    s4Walk1.dataset.init = "1";
+    s4Walk1.classList.toggle("is-off", n !== 1);
+    s4Walk2.classList.toggle("is-off", n !== 2);
+  }
+
+  // 이미지(png) 안에서 실제 그림이 차지하는 위/아래 위치를 한 번 재서 기억 (위쪽 투명 여백 보정용)
+  const spriteInfo = {};
+  function measureSprite(key, n = 2) {
+    const id = `${key}_${n}`;
+    if (spriteInfo[id]) return spriteInfo[id];
+    spriteInfo[id] = new Promise((resolve) => {
+      const im = new Image();
+      im.onload = () => {
+        try {
+          const c = document.createElement("canvas");
+          c.width = im.naturalWidth;
+          c.height = im.naturalHeight;
+          const cx = c.getContext("2d", { willReadFrequently: true });
+          cx.drawImage(im, 0, 0);
+          const d = cx.getImageData(0, 0, c.width, c.height).data;
+          const rowHas = (y) => {
+            for (let x = 0; x < c.width; x += 2)
+              if (d[(y * c.width + x) * 4 + 3] > 140) return true; // 흐릿하게 번진 가장자리는 그림으로 안 쳐요
+            return false;
+          };
+          let top = 0;
+          while (top < c.height - 1 && !rowHas(top)) top++;
+          let bottom = c.height - 1;
+          while (bottom > top && !rowHas(bottom)) bottom--;
+          resolve({ top, bottom, w: c.width, h: c.height });
+        } catch (e) {
+          resolve(null); // 파일로 직접 열어서(file://) 못 읽는 경우 → 기본 값 사용
+        }
+      };
+      im.onerror = () => resolve(null);
+      im.src = `images/walk_${key}_${n}.png`;
+    });
+    return spriteInfo[id];
+  }
+
+  // 걷기 이미지 배치: 발이 땅(GROUND_Y)에 닿고, 위쪽 투명 여백이 화면 맨 위에 딱 맞게 크기/위치를 자동으로 맞춤
+  // n = 몇 번 이미지인지 (1: 걷기, 2: 정지, 3: 엎드려). 크기는 정지(2) 이미지 기준으로 모두 같게,
+  // 위쪽 여백은 이미지마다 따로 재서 맞춰요 → 걷기 이미지만 위가 떠 보이는 일이 없어요.
+  async function sizeSprite(img, key, n) {
+    n = n || (img === s4Walk1 ? 1 : 2);
+    const t = WALK_TUNE[key] || {};
+    const base = await measureSprite(key, 2);
+    const own = n === 2 ? base : (await measureSprite(key, n)) || base;
+    if (!(img.complete && img.naturalWidth))
+      await new Promise((r) => img.addEventListener("load", r, { once: true }));
+    let scale = t.scale || PLAYER_SCALE;
+    let top = 0;
+    if (base && !t.scale) {
+      scale = GROUND_Y / (base.bottom - base.top); // 그림 높이가 (화면 맨 위 ~ 땅) 가 되도록
+      top = -own.top * scale;
+    }
+    top += t.y || 0;
+    img._fit = { scale };
+    const wPct = `${((img.naturalWidth * scale) / 1474) * 100}%`;
+    const npcBox = img.closest(".s4-npc");
+    if (npcBox) {
+      npcBox.style.width = wPct; // NPC 는 바깥 상자에 폭을 줌
+      npcBox.style.top = `${(top / 640) * 100}%`;
+    } else {
+      img.style.width = wPct;
+      img.style.left = `${((t.x || 0) / 1474) * 100}%`;
+      img.style.top = `${(top / 640) * 100}%`;
+      // 걷기(1) 이미지는 상체가 살짝 내려앉아 있어서, 발 기준으로 아주 조금 늘려 덜 눌려 보이게 함
+      if (img === s4Walk1) {
+        const feet = base ? base.bottom / base.h : 0.91;
+        img.style.transformOrigin = `50% ${feet * 100}%`;
+        img.style.transform = `scaleY(${STEP_STRETCH})`;
+      }
+    }
+  }
+
+  // 큰 견종은 인사하면 엎드려(walk_○○_3.png)서 말풍선 글자를 안 가리게 함. 대화가 끝나면 다시 일어나요.
+  function swapPose(img, key, lie) {
+    const n = lie ? 3 : 2;
+    img.addEventListener("load", () => sizeSprite(img, key, n), { once: true });
+    img.src = `images/walk_${key}_${n}.png`;
+  }
+  function npcPose(n, lie) {
+    if (n.lie) swapPose(n.el.querySelector("img"), n.walk, lie);
+  }
+  // 내 강아지도 큰 견종이면(lie: true) 엎드려요
+  function playerPose(lie) {
+    if (s4.meLie) swapPose(s4Walk2, s4.meWalk, lie);
+  }
+
+  function s4Render() {
+    const u = s4Unit();
+    s4Bg.style.backgroundPositionX = `${-s4.worldX * u}px`;
+    const bx = s4.spliceX - s4.worldX; // 문 있는 배경 (4_background_2)
+    if (bx > 1500 || bx < -((s4.bg2 ? s4.bg2.w : 1600) + 100))
+      s4Bg2.style.visibility = "hidden";
+    else {
+      s4Bg2.style.visibility = "visible";
+      s4Bg2.style.transform = `translate3d(${bx * u}px,${BG2_SHIFT_Y * u}px,0) scale(${BG2_ZOOM})`;
+    }
+    const ax = s4.airX - s4.worldX; // 허공 문구 (월드에 고정)
+    if (ax > 1500 || ax + s4.airW < -50) s4Air.style.visibility = "hidden";
+    else {
+      s4Air.style.visibility = "visible";
+      s4Air.style.transform = `translate3d(${ax * u}px,0,0)`;
+      if (s4.airPending > 0)
+        s4.airChars.forEach((c) => {
+          if (!c.shown && ax + c.off < AIR_REVEAL_X) {
+            c.shown = true;
+            s4.airPending--;
+            c.el.classList.add("in");
+          }
+        });
+    }
+    s4Player.style.transform = s4.shift
+      ? `translate3d(${-s4.shift * u}px,0,0)`
+      : "";
+    s4.npcs.forEach((n) => {
+      const sx = n.worldPos - s4.worldX;
+      if (sx > 1500 || sx < -800) {
+        n.el.style.visibility = "hidden";
+      } else {
+        n.el.style.visibility = "visible";
+        n.el.style.transform = `translate3d(${sx * u}px,0,0)`;
+        const p = Math.min(
+          1,
+          Math.max(0, (MEET_X - sx) / (MEET_X - FADE_END_X)),
+        );
+        const fade = p * p * (3 - 2 * p); // 부드럽게
+        // 투명하게 만들지 않고(뒤가 비쳐 보이면 어색해서) 색만 빠지게 해서 배경과 동화
+        n.el.style.filter =
+          fade > 0.001
+            ? `saturate(${(1 - (1 - FADE_MIN_SAT) * fade).toFixed(3)}) contrast(${(1 - (1 - FADE_MIN_CONTRAST) * fade).toFixed(3)}) brightness(${(1 + (FADE_BRIGHT - 1) * fade).toFixed(3)}) blur(${(FADE_BLUR * fade * u).toFixed(2)}px)`
+            : "";
+      }
+    });
+  }
+
+  function s4Loop(t) {
+    s4.raf = requestAnimationFrame(s4Loop);
+    const dt = Math.min(0.05, (t - (s4.last || t)) / 1000);
+    s4.last = t;
+    const moving = s4.mode === "walk" && s4.keyRight;
+    if (moving) {
+      if (!s4.wasMoving) {
+        setFrame(1);
+        s4.stepT = 0;
+      }
+      let adv = SPEED * dt;
+      const n = s4.npcs[s4.nextIdx];
+      let arrived = false;
+      if (n && s4.worldX + adv >= n.meetWorld) {
+        adv = n.meetWorld - s4.worldX;
+        arrived = true;
+      }
+      let atDoor = false;
+      if (s4.finished && s4.worldX + adv >= s4.stopWorld) {
+        adv = s4.stopWorld - s4.worldX;
+        atDoor = true; // 문 앞에 도착
+      }
+      s4.worldX += adv;
+      s4.stepT += dt * 1000;
+      if (s4.stepT >= STEP_MS) {
+        s4.stepT = 0;
+        setFrame(s4.frame === 1 ? 2 : 1);
+      }
+      if (atDoor) {
+        s4.mode = "ending";
+        setFrame(2);
+        s4Render();
+        runEnding();
+      } else if (arrived) {
+        s4.mode = "encounter"; // 정지!
+        setFrame(2);
+        s4Render();
+        encounter(n);
+      }
+    } else {
+      setFrame(2);
+    }
+    s4.wasMoving = moving;
+    s4Render();
+  }
+
+  /* ---- 말풍선 ---- */
+  // 긴 대사를 말풍선(최대 3줄)에 맞춰 문장 단위로 나눔 → [{ text(줄바꿈 포함), lines }]
+  function s4Paginate(text) {
+    const cs = getComputedStyle(s4Text);
+    const px = parseFloat(cs.fontSize);
+    const avail =
+      (s4Text.clientWidth -
+        parseFloat(cs.paddingLeft) -
+        parseFloat(cs.paddingRight)) *
+      0.97;
+    const w = (str) => measureText(str, px, cs);
+    const wrap = (str) => {
+      const lines = [];
+      let cur = "";
+      str.split(" ").forEach((word) => {
+        const t = cur ? `${cur} ${word}` : word;
+        if (!cur || w(t) <= avail) cur = t;
+        else {
+          lines.push(cur);
+          cur = word;
+        }
+      });
+      if (cur) lines.push(cur);
+      return lines;
+    };
+    const MAXL = 3;
+    const fits = (str) => wrap(str).length <= MAXL;
+    const pages = [];
+    // 대사에 | 를 넣으면 그 자리에서 무조건 말풍선을 새로 시작해요 (직접 끊고 싶을 때)
+    text.split("|").forEach((block) => {
+      let cur = "";
+      const push = () => {
+        if (cur) pages.push(cur);
+        cur = "";
+      };
+      const add = (piece) => {
+        const t = cur ? `${cur} ${piece}` : piece;
+        if (fits(t)) cur = t;
+        else {
+          push();
+          cur = piece;
+        }
+      };
+      block
+        .trim()
+        .replace(/([.?!…]+)\s+/g, "$1\n")
+        .split("\n")
+        .forEach((sen) => {
+          if (fits(sen)) return add(sen);
+          // 한 문장이 3줄보다 길면 쉼표 자리에서 먼저 끊고, 그래도 길면 단어 단위로 끊음
+          sen
+            .replace(/(,)\s+/g, "$1\n")
+            .split("\n")
+            .forEach((clause) => {
+              if (fits(clause)) return add(clause);
+              let part = "";
+              clause.split(" ").forEach((word) => {
+                const t2 = part ? `${part} ${word}` : word;
+                if (fits(t2)) part = t2;
+                else {
+                  if (part) add(part);
+                  part = word;
+                }
+              });
+              if (part) add(part);
+            });
+        });
+      push();
+    });
+    return pages.map((p) => {
+      const n = wrap(p).length;
+      const balanced =
+        n > 1 ? breakParagraph(p, px, avail, n, cs, false) : null;
+      const lines = balanced || wrap(p);
+      return { text: lines.join("\n"), lines: lines.length };
+    });
+  }
+
+  function typePage(page) {
+    s4Bubble.classList.add("show");
+    // 줄 수에 맞춰 말풍선 안에서 세로 가운데로
+    const pad = Math.max(0, (178 / 1474) * 100 - page.lines * 3) / 2;
+    s4Text.style.paddingTop = `${pad + 0.1}cqw`;
+    s4Text.innerHTML = '<span class="typed"></span><span class="rest"></span>';
+    const typed = s4Text.querySelector(".typed");
+    const rest = s4Text.querySelector(".rest");
+    rest.textContent = page.text;
+    return new Promise((resolve) => {
+      let i = 0;
+      (function step() {
+        if (i >= page.text.length) return resolve();
+        i++;
+        typed.textContent = page.text.slice(0, i);
+        rest.textContent = page.text.slice(i);
+        setTimeout(step, typingSpeed);
+      })();
+    });
+  }
+
+  // 일정 시간 기다리거나, 화면 클릭 / → / Enter / Space 로 바로 넘김
+  function waitAdvance(ms) {
+    return new Promise((resolve) => {
+      let t;
+      const fin = () => {
+        clearTimeout(t);
+        scene4.removeEventListener("click", fin);
+        document.removeEventListener("keydown", onKey);
+        resolve();
+      };
+      const onKey = (e) => {
+        if (!e.repeat && ["ArrowRight", "Enter", " "].includes(e.key)) fin();
+      };
+      t = setTimeout(fin, ms);
+      scene4.addEventListener("click", fin);
+      document.addEventListener("keydown", onKey);
+    });
+  }
+
+  // 숫자와 단위(원, 마리, 년 …) 사이는 줄이 바뀌지 않게 붙여요. 예) "400만 원"
+  const joinNumUnits = (t) =>
+    t.replace(
+      /([0-9][0-9,.]*[만천억%]?)\s+(원|마리|년|살|개월)/g,
+      "$1\u00A0$2",
+    );
+
+  async function s4Say(text) {
+    await fontsReady;
+    const pages = s4Paginate(joinNumUnits(text));
+    for (let i = 0; i < pages.length; i++) {
+      await typePage(pages[i]);
+      if (i < pages.length - 1)
+        await waitAdvance(900 + pages[i].text.length * 45);
+    }
+  }
+
+  /* ---- 대화 ---- */
+  // {USER_DOG_BREED}/{USER_DOG_NAME} 바로 뒤에 오는 조사를 받침에 맞게 자동으로 바꿔줘요.
+  // 예) "{USER_DOG_BREED}네" → 포메라니안이네 / 닥스훈트네,  "{USER_DOG_NAME}이랑" → 콩이랑 / 별이랑
+  // npc_data.js 에는 받침 없는 쪽(네, 구나, 군요, 랑, 와, 는, 를, 가 …)이나 받침 있는 쪽(이네, 이구나 …) 아무거나 써도 돼요.
+  const JOSA_PAIRS = [
+    ["이네요", "네요"],
+    ["이구나", "구나"],
+    ["이군요", "군요"],
+    ["이에요", "예요"],
+    ["이랑", "랑"],
+    ["이네", "네"],
+    ["과", "와"],
+    ["은", "는"],
+    ["을", "를"],
+    ["이", "가"],
+  ];
+  const JOSA_RE = new RegExp(
+    "\\{USER_DOG_(BREED|NAME)\\}(?:(" +
+      JOSA_PAIRS.flat()
+        .sort((x, y) => y.length - x.length)
+        .join("|") +
+      ")(?![가-힣]))?",
+    "g",
+  );
+  const hasBatchim = (str) => {
+    const c = str.trim().slice(-1).charCodeAt(0);
+    return c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28 !== 0;
+  };
+  const fillVars = (t) =>
+    t.replace(JOSA_RE, (m, kind, jo) => {
+      const v = kind === "BREED" ? s4.breedName : s4.name;
+      if (!jo) return v;
+      const pair = JOSA_PAIRS.find((p) => p.includes(jo));
+      return v + (hasBatchim(v) ? pair[0] : pair[1]);
+    });
+
+  async function talk(d) {
+    // STATE_1 : 첫 인사
+    await s4Say(fillVars(d.greeting));
+    await sleep(400);
+    await askChoices([{ label: `${s4.name}!` }], s4Choices);
+    await sleep(PAUSE.afterPick);
+
+    // STATE_2 : 견종 유전병 화두 → 질병 선택 (다 물어본 질병은 빠지고, 작별 버튼은 계속 남아요)
+    await s4Say(fillVars(d.concern));
+    await sleep(400);
+    let remaining = d.diseases.slice();
+    for (;;) {
+      const opts = remaining
+        .map((x) => ({ label: x.buttonText, disease: x }))
+        .concat([{ label: d.farewell.buttonText, end: true }]);
+      const picked = await askChoices(opts, s4Choices);
+      await sleep(PAUSE.afterPick);
+      if (picked.end) {
+        await s4Say(fillVars(d.farewell.reply)); // STATE_3_END
+        await waitAdvance(1600);
+        return;
+      }
+      remaining = remaining.filter((x) => x !== picked.disease);
+      await s4Say(fillVars(picked.disease.reply)); // STATE_3_DISEASE
+      await sleep(400);
+    }
+  }
+
+  function finishNpc(n) {
+    npcPose(n, false); // 일어서기
+    playerPose(false);
+    n.met = true;
+    s4.nextIdx++;
+    s4Bubble.classList.remove("show");
+    s4.mode = "walk";
+    if (s4.nextIdx >= s4.npcs.length && !s4.finished) {
+      s4.finished = true;
+      // 7마리를 다 만났을 때 (다음 씬을 붙일 때 이 이벤트를 받으면 돼요)
+      document.dispatchEvent(
+        new CustomEvent("walkDone", { detail: { name: s4.name } }),
+      );
+    }
+  }
+
+  async function encounter(n) {
+    await sleep(500);
+    // STATE_0 : 조우 → [인사하기] / [지나치기]
+    const pick = await askChoices(
+      [{ label: "인사하기", greet: true }, { label: "지나치기" }],
+      s4Choices,
+    );
+    if (pick.greet) {
+      npcPose(n, true); // 큰 강아지는 엎드려
+      playerPose(true);
+      await sleep(PAUSE.afterPick);
+      await talk(n.data);
+    }
+    finishNpc(n);
+  }
+
+  /* ---- 엔딩 ---- */
+  // 글자를 한 글자씩 스르륵 나타내기. lines: [{ text, step(ms), gap(ms), cls }]
+  function revealLines(box, lines) {
+    box.innerHTML = "";
+    let t = 0;
+    lines.forEach((L) => {
+      t += L.gap || 0;
+      const row = document.createElement("div");
+      row.className = `rv-line ${L.cls || ""}`;
+      [...L.text].forEach((ch, i) => {
+        const sp = document.createElement("span");
+        sp.className = "rv-ch";
+        sp.textContent = ch;
+        sp.style.animationDelay = `${t + i * L.step}ms`;
+        row.appendChild(sp);
+      });
+      t += [...L.text].length * L.step;
+      box.appendChild(row);
+    });
+    return sleep(t + 1000);
+  }
+
+  // 허공 문구: 글자마다 span 으로 만들어 두고, 화면 오른쪽에 들어오는 글자부터 한 글자씩 나타남
+  function buildAir() {
+    s4Air.innerHTML = "";
+    s4.airChars = [..."정말 개를 키울 준비가 되었나요?"].map((ch) => {
+      const sp = document.createElement("span");
+      sp.className = "air-ch";
+      sp.textContent = ch;
+      s4Air.appendChild(sp);
+      return { el: sp, off: 0, shown: false };
+    });
+    s4.airPending = s4.airChars.length;
+    const u = s4Unit() || 1;
+    s4.airChars.forEach((c) => (c.off = c.el.offsetLeft / u));
+    s4.airW = s4Air.offsetWidth / u;
+  }
+
+  const easeInOut = (p) =>
+    p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
+  function animate(ms, fn) {
+    return new Promise((resolve) => {
+      const t0 = performance.now();
+      (function f(now) {
+        const p = Math.min(1, (now - t0) / ms);
+        fn(p);
+        if (p < 1) requestAnimationFrame(f);
+        else resolve();
+      })(t0);
+    });
+  }
+
+  // 4_background_2 를 불러와서 화면에서의 크기(디자인 px)와 문 위치를 계산. (갈색 문을 그림에서 직접 찾아요)
+  async function prepareBg2() {
+    if (!(s4Bg2.complete && s4Bg2.naturalWidth))
+      await new Promise((r) => {
+        s4Bg2.addEventListener("load", r, { once: true });
+        s4Bg2.addEventListener("error", r, { once: true });
+      });
+    const nw = s4Bg2.naturalWidth || 1560;
+    const nh = s4Bg2.naturalHeight || 640;
+    const k = (640 / nh) * BG2_ZOOM; // 원본 1px 이 디자인 px 로 몇 px 인지 (세로 640 에 맞춤)
+    let door = {
+      x: BG2_DOOR_FALLBACK.x * nw,
+      y: BG2_DOOR_FALLBACK.y * nh,
+      h: BG2_DOOR_FALLBACK.h * nh,
+    };
+    try {
+      const c = document.createElement("canvas");
+      c.width = nw;
+      c.height = nh;
+      const cx = c.getContext("2d", { willReadFrequently: true });
+      cx.drawImage(s4Bg2, 0, 0);
+      const d = cx.getImageData(0, 0, nw, nh).data;
+      const colHits = new Int32Array(nw);
+      const rowHits = new Int32Array(nh);
+      for (let y = 0; y < nh; y += 2)
+        for (let x = Math.floor(nw * 0.3); x < nw * 0.7; x += 2) {
+          const i = (y * nw + x) * 4;
+          const r = d[i],
+            g = d[i + 1],
+            b = d[i + 2];
+          if (
+            r - b > 40 &&
+            r > 110 &&
+            r < 200 &&
+            g > 70 &&
+            g < 150 &&
+            b < 125
+          ) {
+            colHits[x]++;
+            rowHits[y]++;
+          }
+        }
+      let x0 = -1,
+        x1 = -1,
+        y0 = -1,
+        y1 = -1;
+      for (let x = 0; x < nw; x++)
+        if (colHits[x] > nh * 0.06) {
+          if (x0 < 0) x0 = x;
+          x1 = x;
+        }
+      for (let y = 0; y < nh; y++)
+        if (rowHits[y] > nw * 0.01) {
+          if (y0 < 0) y0 = y;
+          y1 = y;
+        }
+      if (x0 >= 0 && y0 >= 0 && x1 - x0 > nw * 0.03 && y1 - y0 > nh * 0.15)
+        door = { x: (x0 + x1) / 2, y: (y0 + y1) / 2, h: (y1 - y0) * 1.046 }; // 문틀까지 포함한 높이
+    } catch (e) {
+      /* file:// 로 열어서 그림을 읽을 수 없으면 대략적인 비율 위치를 써요 */
+    }
+    s4.bg2 = {
+      w: nw * k,
+      door: { x: door.x * k, y: door.y * k + BG2_SHIFT_Y, h: door.h * k },
+    };
+  }
+
+  function bg2Door() {
+    return s4.bg2.door; // 디자인 px (이미지 왼쪽 가장자리 기준)
+  }
+
+  // 5_background 를 모니터 전체에 꽉 채우도록(cover) 배치
+  function layoutCity() {
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const k = Math.max(vw / CITY.w, vh / CITY.h);
+    const w = CITY.w * k;
+    const h = CITY.h * k;
+    const left = (vw - w) / 2;
+    const top = (vh - h) / 2;
+    Object.assign(endImg.style, {
+      width: `${w}px`,
+      height: `${h}px`,
+      left: `${left}px`,
+      top: `${top}px`,
+    });
+    return { k, left, top };
+  }
+
+  async function runEnding() {
+    s4.keyRight = false;
+    await sleep(600);
+
+    // 1) 캐릭터가 선 채로, 캐릭터와 배경이 함께 왼쪽으로 → 캐릭터는 화면 밖으로
+    const base = s4.worldX;
+    const spriteW = (parseFloat(s4Walk2.style.width) / 100) * 1474 || 740;
+    const dist = spriteW + 40;
+    await animate(2600, (p) => {
+      const e = easeInOut(p);
+      s4.shift = dist * e;
+      s4.worldX = base + dist * e;
+    });
+    await sleep(300);
+
+    // 2) 문 장면 → 5_background 가 (문이 크게 보이게) 확대된 채로 나타났다가 쭉 빠지며 전체 화면
+    const lay = layoutCity();
+    const rect = sceneBox.getBoundingClientRect();
+    const u = rect.width / 1474;
+    const door = bg2Door();
+    const doorDesignX = s4.spliceX + door.x - s4.worldX; // 지금 화면에서 문의 위치
+    const sx0 = rect.left + doorDesignX * u;
+    const sy0 = rect.top + door.y * u;
+    const z0 = (door.h * u) / (CITY.doorH * lay.k); // 문 크기가 같아지는 확대 배율
+    const Dx = CITY.doorX * lay.k;
+    const Dy = CITY.doorY * lay.k;
+    const fx = lay.left + Dx;
+    const fy = lay.top + Dy;
+    const place = (pe) => {
+      const z = Math.pow(z0, 1 - pe);
+      const sx = sx0 + (fx - sx0) * pe;
+      const sy = sy0 + (fy - sy0) * pe;
+      endImg.style.transform = `translate3d(${sx - lay.left - z * Dx}px,${sy - lay.top - z * Dy}px,0) scale(${z})`;
+    };
+    place(0);
+    endScene.classList.add("show");
+    await animate(ZOOM_MS, (p) => place(easeInOut(p)));
+    endImg.style.transform = "none";
+    window.addEventListener("resize", layoutCity);
+
+    // 3) 마지막 문구
+    await sleep(700);
+    await revealLines(endText, [
+      {
+        text: "1,500만 반려 시대, 매년 버려지는 반려견 약 7만 7천 마리.",
+        step: 65,
+      },
+      {
+        text: "10마리의 개가 새로운 가족으로 입양될 때, 3마리의 개는 가족의 품에서 버려집니다.",
+        step: 75,
+        gap: 700,
+      },
+      {
+        text: "가족, 그것은 사랑 아닌 책임으로 시작됩니다.",
+        step: 120,
+        gap: 1500,
+        cls: "big",
+      },
+    ]);
+    // 문구가 다 나온 뒤 잠시 기다렸다가 '처음으로' 버튼
+    await sleep(2500);
+    decorateButton(endHome);
+    endHome.classList.add("show");
+    document.dispatchEvent(new CustomEvent("endingDone")); // 여기서 종료
+  }
+
+  /* ---- 이름 입력 → 산책 시작 ---- */
+  function beginWalk() {
+    if (s4.mode !== "name") return;
+    const v = s4Input.value.trim();
+    if (!v) {
+      s4InputBox.classList.remove("shake");
+      void s4InputBox.offsetWidth;
+      s4InputBox.classList.add("shake");
+      s4Input.focus();
+      return;
+    }
+    s4.name = v;
+    s4Input.blur();
+    s4NameUi.classList.remove("show");
+    s4NameUi.classList.add("leaving");
+    s4Front.classList.add("show");
+    s4.mode = "walk";
+    document.dispatchEvent(
+      new CustomEvent("walkStart", { detail: { name: v } }),
+    );
+  }
+
+  s4StartBtn.addEventListener("click", beginWalk);
+  s4Input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.isComposing) beginWalk();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowRight" && s4.mode === "walk") {
+      s4.keyRight = true;
+      e.preventDefault();
+    }
+  });
+  document.addEventListener("keyup", (e) => {
+    if (e.key === "ArrowRight") s4.keyRight = false;
+  });
+  updateRough(); // 씬 2 말풍선에도 같은 거친 가장자리 적용
+  window.addEventListener("blur", () => (s4.keyRight = false));
+  window.addEventListener("resize", () => {
+    updateRough();
+    s4Render();
+  });
+
+  async function startScene4(resultId) {
+    console.log("[씬 4] 시작:", resultId);
+    try {
+      await startScene4Inner(resultId);
+    } catch (err) {
+      console.error("[씬 4] 오류:", err);
+      fadeOverlay.classList.remove("blackout"); // 오류가 나도 검은 화면에 멈추지 않게
+    }
+  }
+
+  async function startScene4Inner(resultId) {
+    await prepareBg2();
+    if (!window.NPC_DATA)
+      throw new Error(
+        "npc_data.js 가 불러와지지 않았어요. index.html 과 같은 폴더에 있는지 확인해 주세요.",
+      );
+    const me = WALK_ORDER.find((e) => e.result === resultId) || WALK_ORDER[4];
+    const myData = window.NPC_DATA.find((d) => d.id === me.npc);
+    s4.breedName = myData ? myData.breedName : "";
+    s4.shift = 0;
+    s4.ending = false;
+    s4Air.className = "s4-air-text";
+    s4.airChars = [];
+    s4.airPending = 0;
+    s4.airW = 0;
+    endScene.classList.remove("show");
+    endText.innerHTML = "";
+    s4.meLie = !!me.lie;
+    s4.meWalk = me.walk;
+    s4.worldX = 0;
+    s4.nextIdx = 0;
+    s4.finished = false;
+    s4.keyRight = false;
+    s4.mode = "idle";
+
+    // 내 강아지 (걷기 1 / 정지 2)
+    s4Walk1.removeAttribute("data-init");
+    s4Walk1.src = `images/walk_${me.walk}_1.png`;
+    s4Walk2.src = `images/walk_${me.walk}_2.png`;
+    sizeSprite(s4Walk1, me.walk);
+    sizeSprite(s4Walk2, me.walk);
+    setFrame(2);
+
+    // 만날 NPC 7마리 (정지 이미지)
+    s4NpcsBox.innerHTML = "";
+    s4.npcs = WALK_ORDER.filter((e) => e !== me).map((e, i) => {
+      const el = document.createElement("div");
+      el.className = "s4-npc";
+      el.style.visibility = "hidden";
+      const img = document.createElement("img");
+      img.alt = "";
+      img.draggable = false;
+      img.src = `images/walk_${e.walk}_2.png`;
+      el.appendChild(img);
+      s4NpcsBox.appendChild(el);
+      sizeSprite(img, e.walk);
+      const meetWorld = FIRST_MEET + i * GAP;
+      return {
+        el,
+        meetWorld,
+        worldPos: meetWorld + MEET_X,
+        met: false,
+        walk: e.walk,
+        lie: !!e.lie,
+        data: window.NPC_DATA.find((d) => d.id === e.npc),
+      };
+    });
+    // 엔딩 위치 계산: 마지막 NPC 뒤 → 허공 문구 → (4_background 한 장 길이에 맞춰) 문 있는 배경 → 문 앞에서 멈춤
+    const lastMeet = FIRST_MEET + (s4.npcs.length - 1) * GAP;
+    const doorOff = bg2Door().x - DOOR_STOP_X;
+    s4.airX = lastMeet + 1474 + AIR_AFTER; // 문구 왼쪽 끝의 월드 위치 (화면 오른쪽 끝 밖에서 들어옴)
+    s4.spliceX =
+      Math.ceil((lastMeet + AFTER_LAST_MIN - doorOff) / BG_PERIOD) * BG_PERIOD;
+    s4.stopWorld = s4.spliceX + doorOff;
+    // 걷는 이미지도 미리 불러오기
+    WALK_ORDER.forEach((e) => {
+      new Image().src = `images/walk_${e.walk}_1.png`;
+      if (e.lie) new Image().src = `images/walk_${e.walk}_3.png`;
+    });
+
+    // 장면 교체
+    scene1.classList.remove("active");
+    scene2.classList.remove("active");
+    scene3.classList.remove("active");
+    scene4.classList.add("active");
+    s4Front.classList.remove("show");
+    s4NameUi.classList.remove("show", "leaving");
+    s4Input.value = "";
+    updateRough();
+    decorateButton(s4StartBtn);
+    decorateButton(s4InputBox);
+    s4Render();
+    cancelAnimationFrame(s4.raf);
+    s4.last = 0;
+    s4.raf = requestAnimationFrame(s4Loop);
+
+    await fontsReady;
+    buildAir();
+    fadeOverlay.classList.remove("blackout");
+    if (new URLSearchParams(location.search).has("ending")) {
+      // 확인용: 7마리를 다 만난 직후 상태로 바로 시작
+      s4.name = "콩이";
+      s4.nextIdx = s4.npcs.length;
+      s4.npcs.forEach((n) => (n.met = true));
+      s4.finished = true;
+      s4.worldX = s4.npcs[s4.npcs.length - 1].meetWorld + 300;
+      s4NameUi.classList.add("leaving");
+      s4Front.classList.add("show");
+      s4.mode = "walk";
+      return;
+    }
+    await sleep(700);
+    s4.mode = "name";
+    s4NameUi.classList.add("show");
+    setTimeout(() => s4Input.focus(), 500);
+  }
+
+  // 결제가 끝나면(씬 3) 산책 씬으로
+  document.addEventListener("paymentDone", (e) => startScene4(e.detail.id));
+
+  // 확인용: 주소 뒤에 ?scene4 (또는 ?scene4=CAVALIER_RESULT) 를 붙이면 씬 4 만 바로 볼 수 있어요
+  const dbg = new URLSearchParams(location.search).get("scene4");
+  if (dbg !== null) startScene4(dbg || "DACHSHUND_RESULT");
+  else initFlow();
 });
